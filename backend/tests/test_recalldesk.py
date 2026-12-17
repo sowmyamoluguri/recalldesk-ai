@@ -416,6 +416,21 @@ async def test_api_endpoints_and_degraded_mode(test_session_factory, monkeypatch
             bank_del = await ac.delete("/api/memory/CUST-1001/bank")
             assert bank_del.status_code == 200
             assert bank_del.json()["deleted"] is True
+
+            # Retaining after bank deletion auto-creates missing bank on NotFoundException
+            class AutoCreateCheckClient(FakeHindsightClient):
+                async def aretain(self, *, bank_id: str, **kwargs):
+                    if bank_id not in self.banks:
+                        raise hs_exceptions.NotFoundException(status=404, reason="Bank not found")
+                    return await super().aretain(bank_id=bank_id, **kwargs)
+
+            recreate_ms = HindsightMemoryService(settings=connected_settings, client=AutoCreateCheckClient())
+            re_ret = await recreate_ms.retain_memory(
+                customer_id="CUST-1001",
+                content="Post-reset preference: prefers email summary.",
+                context="support_note",
+            )
+            assert re_ret.retained is True
     finally:
         app.dependency_overrides.clear()
 

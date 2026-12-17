@@ -187,7 +187,7 @@ class HindsightMemoryService:
             await client.acreate_bank(
                 bank_id=bank_id,
                 name=f"RecallDesk Customer: {customer_name}",
-                mission=(
+                retain_mission=(
                     f"Track durable customer support facts for {customer_name} ({product}): "
                     "complaints, technical environment, troubleshooting attempts (success vs failed), "
                     "communication preferences, unresolved issues, escalations, and promises made."
@@ -279,16 +279,39 @@ class HindsightMemoryService:
 
         started = time.perf_counter()
         try:
-            await client.aretain(
-                bank_id=bank_id,
-                content=sanitized,
-                timestamp=timestamp,
-                context=context,
-                document_id=document_id,
-                metadata=str_metadata,
-                tags=tags or [],
-                update_mode=update_mode,
-            )
+            try:
+                await client.aretain(
+                    bank_id=bank_id,
+                    content=sanitized,
+                    timestamp=timestamp,
+                    context=context,
+                    document_id=document_id,
+                    metadata=str_metadata,
+                    tags=tags or [],
+                    update_mode=update_mode,
+                )
+            except hs_exceptions.NotFoundException:
+                await client.acreate_bank(
+                    bank_id=bank_id,
+                    name=f"RecallDesk Customer: {customer_id}",
+                    retain_mission=(
+                        "Track durable customer support facts: complaints, technical environment, "
+                        "troubleshooting outcomes (success vs failed), preferences, and escalations."
+                    ),
+                    reflect_mission=(
+                        "Synthesize accurate customer support context without inventing unverified outcomes."
+                    ),
+                )
+                await client.aretain(
+                    bank_id=bank_id,
+                    content=sanitized,
+                    timestamp=timestamp,
+                    context=context,
+                    document_id=document_id,
+                    metadata=str_metadata,
+                    tags=tags or [],
+                    update_mode=update_mode,
+                )
             elapsed = int((time.perf_counter() - started) * 1000)
             await self._log_event(
                 db,
