@@ -625,6 +625,12 @@ async def test_troubleshooting_outcomes_and_no_false_failure_marking(test_sessio
             "ATT-5015",
             TroubleshootingAttemptUpdate(outcome="success", notes="Confirmed working in field."),
         )
+        carlos_brief = await conv_svc.build_customer_brief(db, "CUST-1010")
+        assert carlos_brief is not None
+        assert "Extend offline refresh TTL to 72 hours via MDM policy" in carlos_brief.previous_successful_solutions
+        assert "Disable iOS background refresh" in carlos_brief.failed_solutions_to_avoid
+        assert "Disable iOS background refresh" not in carlos_brief.previous_successful_solutions
+
         carlos_resp2 = await conv_svc.handle_support_message(
             db,
             SupportMessageRequest(customer_id="CUST-1010", message="Login check follow-up"),

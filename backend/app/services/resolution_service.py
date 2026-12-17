@@ -105,6 +105,8 @@ class ResolutionService:
             attempt.notes = payload.notes
         if payload.outcome in ("success", "failed"):
             attempt.verified_at = datetime.now(timezone.utc)
+        else:
+            attempt.verified_at = None
 
         if payload.outcome == "success":
             fact = (

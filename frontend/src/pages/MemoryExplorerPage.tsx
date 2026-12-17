@@ -36,6 +36,7 @@ export function MemoryExplorerPage({
   const [retainText, setRetainText] = useState("");
   const [retainResp, setRetainResp] = useState<MemoryRetainResponse | null>(null);
   const [bankItems, setBankItems] = useState<RecalledMemoryItem[]>([]);
+  const [bankSearch, setBankSearch] = useState("");
   const [bankDegraded, setBankDegraded] = useState(false);
   const [bankDegradedReason, setBankDegradedReason] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<MemoryTimelineEvent[]>([]);
@@ -60,13 +61,14 @@ export function MemoryExplorerPage({
       .catch((e) => setError(e instanceof Error ? e.message : "Failed to load customers"));
   }, [initialCustomerId]);
 
-  const loadCustomerMemoryView = async (cid: string, preserveError = false) => {
+  const loadCustomerMemoryView = async (cid: string, preserveError = false, searchOverride?: string) => {
     if (!cid) return;
     setLoadingView(true);
     if (!preserveError) setError(null);
+    const activeSearch = (searchOverride ?? bankSearch).trim() || undefined;
     try {
       const [bank, tl, opLogs] = await Promise.all([
-        api.getBankMemories(cid),
+        api.getBankMemories(cid, activeSearch),
         api.getCustomerTimeline(cid),
         api.getMemoryLogs(cid),
       ]);
@@ -83,7 +85,7 @@ export function MemoryExplorerPage({
   };
 
   useEffect(() => {
-    if (customerId) void loadCustomerMemoryView(customerId);
+    if (customerId) void loadCustomerMemoryView(customerId, false, "");
   }, [customerId]);
 
   const selectedCustomer = customers.find((c) => c.id === customerId) || null;
@@ -184,6 +186,7 @@ export function MemoryExplorerPage({
             value={customerId}
             onChange={(e) => {
               setCustomerId(e.target.value);
+              setBankSearch("");
               setRecallResp(null);
               setReflectResp(null);
               setRetainResp(null);
@@ -447,8 +450,8 @@ export function MemoryExplorerPage({
           )}
 
           {/* Direct Hindsight Bank Units */}
-          <div className="pt-2">
-            <div className="mb-2 flex items-center justify-between text-xs">
+          <div className="pt-2 space-y-2">
+            <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-200">
                 Hindsight Bank Units ({bankItems.length})
               </span>
@@ -456,6 +459,29 @@ export function MemoryExplorerPage({
                 {bankDegraded ? "Unavailable" : "Live Bank"}
               </Badge>
             </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (customerId) void loadCustomerMemoryView(customerId, false, bankSearch);
+              }}
+              className="flex gap-1.5"
+            >
+              <input
+                aria-label="Search bank units"
+                type="text"
+                value={bankSearch}
+                onChange={(e) => setBankSearch(e.target.value)}
+                placeholder="Filter bank units & timeline..."
+                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-100 placeholder:text-slate-500"
+              />
+              <button
+                type="submit"
+                disabled={!customerId || loadingView}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+              >
+                Filter
+              </button>
+            </form>
             <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1 text-[11px]">
               {loadingView ? (
                 <div className="flex items-center gap-2 py-3 text-slate-400">
@@ -488,10 +514,24 @@ export function MemoryExplorerPage({
             Customer Memory Timeline (Hindsight vs Verified Local Records)
           </h2>
           <div className="max-h-96 space-y-3 overflow-y-auto pr-1">
-            {timeline.length === 0 ? (
-              <p className="text-xs text-slate-500">No timeline events recorded yet.</p>
-            ) : (
-              timeline.map((ev) => (
+            {(() => {
+              const q = bankSearch.trim().toLowerCase();
+              const visibleTimeline = q
+                ? timeline.filter(
+                    (ev) =>
+                      ev.title.toLowerCase().includes(q) ||
+                      ev.description.toLowerCase().includes(q) ||
+                      ev.category.toLowerCase().includes(q)
+                  )
+                : timeline;
+              if (visibleTimeline.length === 0) {
+                return (
+                  <p className="text-xs text-slate-500">
+                    {q ? `No timeline events match "${bankSearch}".` : "No timeline events recorded yet."}
+                  </p>
+                );
+              }
+              return visibleTimeline.map((ev) => (
                 <div
                   key={ev.id}
                   className="rounded-lg border border-slate-800/80 bg-slate-900/50 p-3 text-xs"
@@ -521,8 +561,8 @@ export function MemoryExplorerPage({
                     {ev.relevance != null && <span>Relevance: {ev.relevance}</span>}
                   </div>
                 </div>
-              ))
-            )}
+              ));
+            })()}
           </div>
         </div>
 

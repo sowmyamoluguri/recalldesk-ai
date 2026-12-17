@@ -253,11 +253,7 @@ class ConversationService:
 
         final_cls = SentimentService.analyze(text, is_recurring=is_recurring)
 
-        # Resolve authoritative outcome per step from structured TroubleshootingAttempt records
-        ordered_attempts = sorted(attempts, key=lambda a: _as_utc(a.verified_at or a.created_at))
-        latest_outcome_by_step: dict[str, tuple[str, TroubleshootingAttempt]] = {}
-        for att in ordered_attempts:
-            latest_outcome_by_step[att.solution_step.strip().lower()] = (att.outcome, att)
+        latest_outcome_by_step = self._latest_attempt_outcomes(attempts)
 
         db_failed_steps: list[str] = []
         db_successful_steps: list[str] = []
@@ -518,6 +514,17 @@ class ConversationService:
             latency_ms=elapsed,
         )
 
+    @staticmethod
+    def _latest_attempt_outcomes(
+        attempts: list[TroubleshootingAttempt],
+    ) -> dict[str, tuple[str, TroubleshootingAttempt]]:
+        """Resolve each troubleshooting step to its latest chronological outcome."""
+        ordered = sorted(attempts, key=lambda a: _as_utc(a.verified_at or a.created_at))
+        latest: dict[str, tuple[str, TroubleshootingAttempt]] = {}
+        for att in ordered:
+            latest[att.solution_step.strip().lower()] = (att.outcome, att)
+        return latest
+
     async def build_customer_brief(
         self, db: AsyncSession, customer_id: str
     ) -> Optional[CustomerBriefOut]:
@@ -551,8 +558,16 @@ class ConversationService:
         )
 
         unresolved = next((t for t in tickets if t.status in ("Open", "In Progress", "Escalated")), None)
-        successful = list(dict.fromkeys(a.solution_step for a in attempts if a.outcome == "success"))
-        failed = list(dict.fromkeys(a.solution_step for a in attempts if a.outcome == "failed"))
+        latest_outcomes = self._latest_attempt_outcomes(attempts)
+        failed = list(dict.fromkeys(att.solution_step for outcome, att in latest_outcomes.values() if outcome == "failed"))
+        failed_lower = {s.lower() for s in failed}
+        successful = list(
+            dict.fromkeys(
+                att.solution_step
+                for outcome, att in latest_outcomes.values()
+                if outcome == "success" and att.solution_step.strip().lower() not in failed_lower
+            )
+        )
         previous_issues = [f"[{t.status}] {t.title} ({t.category})" for t in tickets[:5]]
 
         recurring_warning = None

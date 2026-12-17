@@ -85,6 +85,9 @@ export function SupportWorkspacePage({
     setError(null);
     setLastResult(null);
     setOutcomeBanner(null);
+    setActiveConvId(null);
+    setConversations([]);
+    setResolutions([]);
     setCustomStep("");
 
     Promise.all([
@@ -188,6 +191,7 @@ export function SupportWorkspacePage({
     [stepOptions, effectiveStep]
   );
   const isProtectedWorkingStep = matchedOption?.status === "success";
+  const isProtectedFailedStep = matchedOption?.status === "failed";
 
   useEffect(() => {
     if (typeof chatEndRef.current?.scrollIntoView === "function") {
@@ -248,6 +252,12 @@ export function SupportWorkspacePage({
     if (outcome === "failed" && existingOpt?.status === "success") {
       setError(
         `Protected: '${stepToRecord}' is already a verified working resolution and cannot be marked failed accidentally.`
+      );
+      return;
+    }
+    if (outcome === "success" && existingOpt?.status === "failed") {
+      setError(
+        `Protected: '${stepToRecord}' was recorded as failed and cannot be reported as a verified fix. Enter a new custom step if another action worked.`
       );
       return;
     }
@@ -347,6 +357,12 @@ export function SupportWorkspacePage({
       return;
     }
     if (action === "Mark solution as Worked") {
+      if (isProtectedFailedStep) {
+        setError(
+          `Protected: '${effectiveStep}' was recorded as failed and cannot be reported as a verified fix. Select an unverified or custom step.`
+        );
+        return;
+      }
       await handleRecordOutcome("success");
       return;
     }
@@ -715,9 +731,14 @@ export function SupportWorkspacePage({
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={recordingOutcome || !effectiveStep}
+                    disabled={recordingOutcome || !effectiveStep || isProtectedFailedStep}
+                    title={
+                      isProtectedFailedStep
+                        ? "Previously failed steps cannot be reported as verified working fixes."
+                        : "Record this troubleshooting step as worked"
+                    }
                     onClick={() => void handleRecordOutcome("success")}
-                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {recordingOutcome ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -760,6 +781,15 @@ export function SupportWorkspacePage({
                   <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                   <span>
                     Verified working solution is protected from accidental failure marking. Choose an unverified or custom step to log a failure.
+                  </span>
+                </div>
+              )}
+
+              {isProtectedFailedStep && (
+                <div className="flex items-center gap-1.5 text-[11px] text-rose-300/90">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                  <span>
+                    Failed troubleshooting step cannot be reported as a verified fix. Select an unverified recommendation or enter a custom step.
                   </span>
                 </div>
               )}

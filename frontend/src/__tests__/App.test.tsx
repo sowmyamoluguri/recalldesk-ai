@@ -257,6 +257,14 @@ describe("SupportWorkspacePage", () => {
     expect(updateResSpy).not.toHaveBeenCalled();
     expect(recordResSpy).not.toHaveBeenCalled();
 
+    // Select the failed step -> Mark Worked must be disabled so failed steps cannot be reported as verified fixes
+    fireEvent.change(stepSelect, { target: { value: "Restarted CloudSync application" } });
+    const markWorkedBtn = screen.getByRole("button", { name: "Mark Worked" });
+    expect(markWorkedBtn).toBeDisabled();
+    expect(
+      screen.getByText(/Failed troubleshooting step cannot be reported as a verified fix/i)
+    ).toBeInTheDocument();
+
     // Select the unverified recommendation -> Mark Failed is enabled and updates that exact attempt
     fireEvent.change(stepSelect, { target: { value: "Enable Zscaler split-tunnel bypass" } });
     expect(markFailedBtn).not.toBeDisabled();
@@ -379,7 +387,14 @@ describe("MemoryExplorerPage", () => {
 
     render(<MemoryExplorerPage initialCustomerId="CUST-1001" />);
 
-    await waitFor(() => expect(getBankSpy).toHaveBeenCalledWith("CUST-1001"));
+    await waitFor(() => expect(getBankSpy).toHaveBeenCalledWith("CUST-1001", undefined));
+
+    // Filter bank units passes search query to API
+    fireEvent.change(screen.getByLabelText("Search bank units"), {
+      target: { value: "sync" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await waitFor(() => expect(getBankSpy).toHaveBeenCalledWith("CUST-1001", "sync"));
 
     // Click Reset Bank -> opens confirmation modal showing customer & bank ID
     fireEvent.click(screen.getByRole("button", { name: "Reset Bank" }));
@@ -407,7 +422,7 @@ describe("MemoryExplorerPage", () => {
     expect(
       await screen.findByText(/Successfully reset Hindsight bank recalldesk_cust_CUST-1001 for Sarah Mitchell/i)
     ).toBeInTheDocument();
-    expect(getBankSpy).toHaveBeenCalledTimes(2);
+    expect(getBankSpy).toHaveBeenCalledTimes(3);
 
     // API failure (deleted: false) -> displays error without claiming deletion succeeded
     deleteSpy.mockResolvedValueOnce({
