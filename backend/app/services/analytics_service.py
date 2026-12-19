@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..database import Customer, MemoryEventLog, Message, Ticket, TroubleshootingAttempt
+from ..database import Customer, Message, Ticket, TroubleshootingAttempt
 from ..schemas import DashboardAnalyticsOut, InsightItem
 
 
@@ -19,18 +20,7 @@ class AnalyticsService:
         customers = list((await db.execute(select(Customer))).scalars().all())
         tickets = list((await db.execute(select(Ticket))).scalars().all())
         attempts = list((await db.execute(select(TroubleshootingAttempt))).scalars().all())
-        ai_messages = list(
-            (await db.execute(select(Message).where(Message.sender == "ai"))).scalars().all()
-        )
-        recall_logs = list(
-            (
-                await db.execute(
-                    select(MemoryEventLog).where(MemoryEventLog.operation == "recall")
-                )
-            )
-            .scalars()
-            .all()
-        )
+        ai_messages = list((await db.execute(select(Message).where(Message.sender == "ai"))).scalars().all())
 
         total_tickets = len(tickets)
         open_tickets = sum(1 for t in tickets if t.status == "Open")
@@ -89,8 +79,14 @@ class AnalyticsService:
             for label in ("Positive", "Neutral", "Frustrated", "Critical")
         ]
 
-        memory_powered_interactions = len(ai_messages) + sum(
-            1 for l in recall_logs if l.status == "success"
+        memory_powered_interactions = sum(
+            1 for message in ai_messages
+            if any(
+                item.get("source") in {"hindsight", "local_audit"}
+                for item in (json.loads(message.recalled_memories_json or "[]")
+                             if message.recalled_memories_json else [])
+                if isinstance(item, dict)
+            )
         )
 
         return DashboardAnalyticsOut(
@@ -183,7 +179,7 @@ class AnalyticsService:
                     title="Highest-Confidence Verified Resolutions",
                     category="Resolution Knowledge Base",
                     severity="positive",
-                    summary="Solutions confirmed working across customer records and retained in Hindsight memory.",
+                    summary="Solutions confirmed working in the SQLite troubleshooting log and available to future support conversations; Hindsight retention is reported per attempt.",
                     evidence=ev,
                     customer_ids=list({a.customer_id for a in attempts if a.outcome == "success"}),
                 )

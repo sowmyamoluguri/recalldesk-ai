@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import List
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 # Look for .env in backend/ or recalldesk-ai/ root
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -31,21 +32,40 @@ class Settings(BaseSettings):
     # Database
     database_url: str = f"sqlite+aiosqlite:///{(_BACKEND_DIR / 'recalldesk.db').as_posix()}"
 
+    @property
+    def effective_database_url(self) -> str:
+        """Resolve relative SQLite paths from the project root, independent of the launch cwd."""
+        url = make_url(self.database_url)
+        database = url.database
+        if (
+            url.get_backend_name() != "sqlite"
+            or not database
+            or database == ":memory:"
+            or database.startswith("file:")
+        ):
+            return self.database_url
+
+        database_path = Path(database)
+        if database_path.is_absolute():
+            return self.database_url
+        resolved_path = (_PROJECT_ROOT / database_path).resolve()
+        return url.set(database=resolved_path.as_posix()).render_as_string(hide_password=False)
+
     # Groq LLM
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
-    groq_timeout_seconds: float = 25.0
+    # Health validates this ID against the active API key's authenticated model list.
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_timeout_seconds: float = 12.0
 
     # Hindsight Memory (Vectorize)
-    hindsight_api_url: str = "https://api.hindsight.vectorize.io"
+    hindsight_api_url: str = "https://api.hindsight.ai"
     hindsight_api_key: str = ""
     hindsight_memory_bank_prefix: str = "recalldesk_cust_"
-    hindsight_timeout_seconds: float = 15.0
+    hindsight_timeout_seconds: float = 10.0
 
-    # Band AI Multi-Agent Collaboration
-    band_api_url: str = "https://api.band.ai"
+    # Band AI REST escalation
+    band_api_url: str = "https://app.band.ai"
     band_api_key: str = ""
-    band_agent_id: str = ""
     band_escalation_chat_id: str = ""
     band_timeout_seconds: float = 15.0
 

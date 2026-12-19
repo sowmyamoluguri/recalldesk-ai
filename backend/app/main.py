@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from typing import Optional
@@ -108,9 +109,11 @@ async def health_check(db: AsyncSession = Depends(get_db)) -> SystemHealthOut:
     except Exception:
         db_status = "error"
 
-    hs_status, hs_detail = await memory_service.check_health()
-    groq_status, groq_detail = await llm_service.check_health()
-    band_status, band_detail = await band_service.check_health()
+    (hs_status, hs_detail), (groq_status, groq_detail), (band_status, band_detail) = await asyncio.gather(
+        memory_service.check_health(),
+        llm_service.check_health(),
+        band_service.check_health(),
+    )
     overall = (
         "healthy"
         if (

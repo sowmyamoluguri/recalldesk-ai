@@ -159,7 +159,7 @@ export function DashboardPage({
             Support Operations Dashboard
           </h1>
           <p className="mt-0.5 text-sm text-slate-400">
-            Live metrics derived directly from SQLite ticket records, troubleshooting outcomes, and Hindsight memory logs.
+            Live metrics derived from SQLite ticket records, troubleshooting outcomes, and saved memory provenance. Seeded sample records are included.
           </p>
         </div>
         <div className="flex items-center gap-2.5">

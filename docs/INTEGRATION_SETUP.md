@@ -21,22 +21,24 @@ Copy-Item .env.example .env
 2. Add to `.env`:
    ```env
    GROQ_API_KEY=gsk_your_actual_groq_key
-   GROQ_MODEL=llama-3.3-70b-versatile
+   GROQ_MODEL=openai/gpt-oss-120b
+   GROQ_TIMEOUT_SECONDS=12
    ```
 3. Restart the backend so `get_settings()` reloads `.env`.
-4. Verification: `GET /api/health` executes `AsyncGroq.models.retrieve(GROQ_MODEL)` and reports `groq_status: "connected"`.
+4. Verification: `GET /api/health` calls the authenticated `AsyncGroq.models.list()` endpoint and confirms `GROQ_MODEL` appears in the account-visible model IDs before reporting `groq_status: "connected"`.
 
 ---
 
 ## 3. Vectorize Hindsight (`HINDSIGHT_API_KEY` / Local Server)
 
 ### Option A — Hindsight Cloud
-1. Obtain a Hindsight Cloud API key (`hs_...` / `hsk_...`) from Vectorize Hindsight (`https://hindsight.vectorize.io` / `https://api.hindsight.vectorize.io`).
+1. Create a Hindsight Cloud API key in your Hindsight Cloud account. Use the API URL displayed on that account's **Connect** page; the current Cloud API default is `https://api.hindsight.ai`.
 2. Add to `.env`:
    ```env
-   HINDSIGHT_API_URL=https://api.hindsight.vectorize.io
+   HINDSIGHT_API_URL=https://api.hindsight.ai
    HINDSIGHT_API_KEY=your_actual_hindsight_key
    HINDSIGHT_MEMORY_BANK_PREFIX=recalldesk_cust_
+   HINDSIGHT_TIMEOUT_SECONDS=10
    ```
 
 ### Option B — Local Hindsight Server
@@ -47,21 +49,21 @@ HINDSIGHT_API_KEY=
 HINDSIGHT_MEMORY_BANK_PREFIX=recalldesk_cust_
 ```
 
-Verification: `GET /api/health` calls `Hindsight.aget_version()` and reports `hindsight_status: "connected"`. Then open **Demo Center** and click **Sync Demo Dataset to Hindsight** (safe to click repeatedly due to deterministic `document_id` upserts).
+Verification: `GET /api/health` calls the official SDK's `Hindsight.aget_version()` and reports `hindsight_status: "connected"`. Then open **Demo Center** and click **Sync Demo Dataset to Hindsight** (safe to click repeatedly due to deterministic `document_id` upserts). Cloud memory is only shown as connected after that live health check succeeds.
 
 ---
 
-## 4. Band AI (`BAND_API_KEY`) — Optional Multi-Agent Tier-2 Escalation
+## 4. Band AI (`BAND_API_KEY`) — Optional REST Tier-2 Escalation
 
-RecallDesk uses the official `band-sdk` (`band-client-rest` `AsyncRestClient`) in `backend/app/services/band_service.py`.
+RecallDesk uses the official `band-client-rest` `AsyncRestClient` for escalation; it does not run the Band WebSocket agent runtime in `backend/app/services/band_service.py`.
 
-1. Register an agent on the Band platform (`https://app.band.ai/`) to obtain your agent API key (and optional agent UUID / target room ID).
+1. Register an agent on the Band platform (`https://app.band.ai/`) and create an agent API key. The API key identifies the agent; a separate `BAND_AGENT_ID` is not needed by this REST client.
 2. Add to `.env`:
    ```env
-   BAND_API_URL=https://api.band.ai
+   BAND_API_URL=https://app.band.ai
    BAND_API_KEY=your_band_agent_api_key
-   BAND_AGENT_ID=your_band_agent_uuid
-   BAND_ESCALATION_CHAT_ID=   # Optional: leave blank to auto-create a Tier-2 room per escalation
+   # Agent identity is determined by BAND_API_KEY for this REST client. A running band-sdk WebSocket agent is not included.
+   BAND_ESCALATION_CHAT_ID=   # Recommended: ID of an existing shared, staffed escalation room
    ```
 3. Restart the backend. `GET /api/health` calls `client.agent_api_identity.get_agent_me()` and reports `band_status: "connected"` with your `@handle`.
 4. If `BAND_API_KEY` is omitted, Tier-2 escalations still persist locally in SQLite and Hindsight while returning `band_status: "unconfigured"`.

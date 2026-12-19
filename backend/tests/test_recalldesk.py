@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 from pathlib import Path
@@ -15,7 +16,8 @@ import pytest
 import pytest_asyncio
 from hindsight_client_api import exceptions as hs_exceptions
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import event, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 # Ensure backend root is importable
@@ -23,7 +25,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 from app.config import Settings
-from app.database import Base, MemoryEventLog, Ticket, get_db
+from app.database import Base, MemoryEventLog, Ticket, _configure_sqlite_connection, get_db
 from app.main import app
 from app.seed import seed_demo_data, sync_demo_memories_to_hindsight
 from app.services.band_service import BandService
@@ -34,6 +36,72 @@ from app.services.llm_service import LLMService
 from app.services.resolution_service import ResolutionService
 from app.services.ticket_service import TicketService
 from app.utils.security import redact_sensitive_data, wrap_untrusted_context
+
+
+def test_relative_sqlite_url_is_resolved_from_project_root():
+    from sqlalchemy.engine import make_url
+
+    settings = Settings(database_url="sqlite+aiosqlite:///./recalldesk.db", _env_file=None)
+    parsed = make_url(settings.effective_database_url)
+    assert Path(parsed.database) == BACKEND_DIR.parent / "recalldesk.db"
+
+    absolute = "sqlite+aiosqlite:///C:/data/recall.db"
+    assert Settings(database_url=absolute, _env_file=None).effective_database_url == absolute
+    memory = "sqlite+aiosqlite:///:memory:"
+    assert Settings(database_url=memory, _env_file=None).effective_database_url == memory
+
+
+@pytest.mark.asyncio
+async def test_sqlite_connections_enable_wal_and_busy_timeout(tmp_path):
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{(tmp_path / 'wal_test.db').as_posix()}",
+        connect_args={"timeout": 30},
+    )
+    event.listen(engine.sync_engine, "connect", _configure_sqlite_connection)
+    try:
+        async with engine.connect() as conn:
+            journal_mode = await conn.exec_driver_sql("PRAGMA journal_mode")
+            busy_timeout = await conn.exec_driver_sql("PRAGMA busy_timeout")
+            assert journal_mode.scalar_one().lower() == "wal"
+            assert busy_timeout.scalar_one() == 30000
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_wal_handles_concurrent_memory_log_writes(tmp_path):
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{(tmp_path / 'concurrent_wal.db').as_posix()}",
+        connect_args={"timeout": 30},
+    )
+    event.listen(engine.sync_engine, "connect", _configure_sqlite_connection)
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    async def write_log(index: int) -> None:
+        async with factory() as session:
+            session.add(
+                MemoryEventLog(
+                    id=f"concurrent-{index}",
+                    customer_id="CUST-TEST",
+                    bank_id="recalldesk_cust_CUST-TEST",
+                    operation="retain",
+                    query_or_summary=f"Concurrent write {index}",
+                    result_count=1,
+                    status="success",
+                    latency_ms=1,
+                )
+            )
+            await session.commit()
+
+    try:
+        await asyncio.gather(*(write_log(i) for i in range(12)))
+        async with factory() as session:
+            rows = (await session.execute(select(MemoryEventLog.id))).scalars().all()
+            assert len(rows) == 12
+    finally:
+        await engine.dispose()
 
 
 class FakeHindsightClient:
@@ -118,15 +186,18 @@ class FakeGroqClient:
 
     def __init__(self) -> None:
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=AsyncMock(side_effect=self._create)))
-        self.models = SimpleNamespace(retrieve=AsyncMock(return_value=SimpleNamespace(id="llama-3.3-70b-versatile")))
+        self.models = SimpleNamespace(
+            retrieve=AsyncMock(return_value=SimpleNamespace(id="openai/gpt-oss-120b")),
+            list=AsyncMock(return_value=SimpleNamespace(data=[SimpleNamespace(id="openai/gpt-oss-120b")])),
+        )
 
     async def _create(self, *, messages, **_kwargs):
         user_msg = messages[-1]["content"]
         if "<hindsight_memories>" in user_msg:
             text = (
-                "Hi Sarah, I remember restarting, reinstalling, and clearing cache did not work before. "
-                "Last time, resetting your account synchronization token resolved the issue. "
-                "Would you like to confirm if the symptoms match and try resetting the sync token first?"
+                "Hi Sarah, restarting, reinstalling, and clearing cache failed before, so avoid repeating them. "
+                "The previously verified candidate Reset account synchronization token worked before; if the symptoms match, "
+                "you can try it. Verify that syncing resumes and the queue clears. I have not run this on your system."
             )
         else:
             text = "Generic support: please restart your application and reinstall the client."
@@ -142,6 +213,69 @@ async def test_session_factory(tmp_path):
     factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     yield factory
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_memory_event_log_commits_in_an_independent_session(test_session_factory):
+    memory = HindsightMemoryService()
+    async with test_session_factory() as request_db:
+        await memory._log_event(
+            request_db,
+            customer_id="CUST-TEST",
+            bank_id="recalldesk_cust_CUST-TEST",
+            operation="retain",
+            query_or_summary="Independent audit log test",
+            result_count=1,
+            status="success",
+            error_detail=None,
+            latency_ms=1,
+        )
+        assert await request_db.scalar(select(MemoryEventLog.id)) is not None
+
+
+@pytest.mark.asyncio
+async def test_memory_event_log_skips_sqlite_lock_errors(test_session_factory, monkeypatch, caplog):
+    async def raise_locked(_session):
+        raise OperationalError("INSERT INTO memory_event_logs", {}, RuntimeError("database is locked"))
+
+    monkeypatch.setattr(AsyncSession, "commit", raise_locked)
+    memory = HindsightMemoryService()
+    async with test_session_factory() as request_db:
+        await memory._log_event(
+            request_db,
+            customer_id="CUST-TEST",
+            bank_id="recalldesk_cust_CUST-TEST",
+            operation="recall",
+            query_or_summary="Lock handling test",
+            result_count=0,
+            status="degraded",
+            error_detail=None,
+            latency_ms=1,
+        )
+        assert await request_db.scalar(select(MemoryEventLog.id)) is None
+    assert "Skipping Hindsight memory event log after SQLite lock" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_memory_event_log_propagates_non_lock_database_errors(test_session_factory, monkeypatch):
+    async def raise_schema_error(_session):
+        raise OperationalError("INSERT INTO memory_event_logs", {}, RuntimeError("no such table"))
+
+    monkeypatch.setattr(AsyncSession, "commit", raise_schema_error)
+    memory = HindsightMemoryService()
+    async with test_session_factory() as request_db:
+        with pytest.raises(OperationalError, match="no such table"):
+            await memory._log_event(
+                request_db,
+                customer_id="CUST-TEST",
+                bank_id="recalldesk_cust_CUST-TEST",
+                operation="reflect",
+                query_or_summary="Non-lock error test",
+                result_count=0,
+                status="degraded",
+                error_detail=None,
+                latency_ms=1,
+            )
 
 
 def test_secret_redaction_and_prompt_injection_boundaries():
@@ -213,12 +347,207 @@ async def test_memory_retention_recall_and_customer_isolation(test_session_facto
 
 
 @pytest.mark.asyncio
+async def test_troubleshooting_outcomes_persist_across_new_conversations(test_session_factory):
+    """A fresh conversation still uses the customer's durable SQLite/Hindsight outcome history."""
+    fake_hs = FakeHindsightClient()
+    settings = Settings(
+        groq_api_key="",
+        hindsight_api_url="http://localhost:8888",
+        hindsight_memory_bank_prefix="recalldesk_cust_",
+    )
+    ms = HindsightMemoryService(settings=settings, client=fake_hs)
+    conv_svc = ConversationService(memory_service=ms, llm_service=LLMService(settings=settings))
+
+    async with test_session_factory() as db:
+        await seed_demo_data(db, memory_service=ms, sync_to_hindsight=True)
+        first = await conv_svc.handle_support_message(
+            db,
+            __import__("app.schemas", fromlist=["SupportMessageRequest"]).SupportMessageRequest(
+                customer_id="CUST-1001",
+                message="My files stopped syncing again.",
+            ),
+        )
+        assert first is not None
+        assert first.analysis.avoided_failed_steps
+        assert first.analysis.candidate_successful_solutions
+
+        second = await conv_svc.handle_support_message(
+            db,
+            __import__("app.schemas", fromlist=["SupportMessageRequest"]).SupportMessageRequest(
+                customer_id="CUST-1001",
+                message="The sync issue returned again.",
+            ),
+        )
+        assert second is not None
+        assert second.conversation_id != first.conversation_id
+        assert "Restarted CloudSync application" in second.analysis.avoided_failed_steps
+        assert "Reset account synchronization token" in second.analysis.candidate_successful_solutions
+        assert "Reset account synchronization token" in second.ai_message.content
+
+        # Conversation turns and outcome records are committed and readable after a new session.
+        async with test_session_factory() as verify_db:
+            conversations = await conv_svc.list_conversations(verify_db, "CUST-1001")
+            assert first.conversation_id in {c.id for c in conversations}
+            assert second.conversation_id in {c.id for c in conversations}
+
+
+@pytest.mark.asyncio
+async def test_sqlite_outcomes_survive_backend_restart_and_remain_customer_isolated(tmp_path):
+    """Durable local memory survives engine/process recreation and is scoped to the customer."""
+    db_file = tmp_path / "restart_memory.db"
+    url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
+    settings = Settings(groq_api_key="", hindsight_api_url="https://api.hindsight.ai", hindsight_api_key="")
+    memory = HindsightMemoryService(settings=settings)
+    llm = LLMService(settings=settings)
+    first_engine = create_async_engine(url, future=True)
+    async with first_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    first_factory = async_sessionmaker(first_engine, class_=AsyncSession, expire_on_commit=False)
+    async with first_factory() as db:
+        await seed_demo_data(db, memory_service=memory, sync_to_hindsight=False)
+        await ResolutionService(memory_service=memory).record_attempt(
+            db,
+            __import__("app.schemas", fromlist=["TroubleshootingAttemptCreate"]).TroubleshootingAttemptCreate(
+                customer_id="CUST-1006", issue_category="Sync & Storage",
+                problem_summary="Duplicate conflict files", solution_step="Rebuild the local sync index",
+                outcome="failed",
+            ),
+        )
+        await ResolutionService(memory_service=memory).record_attempt(
+            db,
+            __import__("app.schemas", fromlist=["TroubleshootingAttemptCreate"]).TroubleshootingAttemptCreate(
+                customer_id="CUST-1006", issue_category="Sync & Storage",
+                problem_summary="Duplicate conflict files", solution_step="Enable advisory file-locking",
+                outcome="success",
+            ),
+        )
+    await first_engine.dispose()  # Simulate backend shutdown.
+
+    restarted_engine = create_async_engine(url, future=True)
+    restarted_factory = async_sessionmaker(restarted_engine, class_=AsyncSession, expire_on_commit=False)
+    service = ConversationService(memory_service=memory, llm_service=llm)
+    async with restarted_factory() as db:
+        response = await service.handle_support_message(
+            db,
+            __import__("app.schemas", fromlist=["SupportMessageRequest"]).SupportMessageRequest(
+                customer_id="CUST-1006", message="Duplicate conflict files keep returning in sync."
+            ),
+        )
+        assert response is not None
+        assert "Rebuild the local sync index" in response.analysis.avoided_failed_steps
+        assert "Enable advisory file-locking" in response.analysis.candidate_successful_solutions
+        other_customer = await service.handle_support_message(
+            db,
+            __import__("app.schemas", fromlist=["SupportMessageRequest"]).SupportMessageRequest(
+                customer_id="CUST-1007", message="Duplicate conflict files keep returning in sync."
+            ),
+        )
+        assert other_customer is not None
+        assert "Rebuild the local sync index" not in other_customer.analysis.avoided_failed_steps
+        assert "Enable advisory file-locking" not in other_customer.analysis.candidate_successful_solutions
+        assert all("Enable advisory file-locking" not in item.text for item in other_customer.recalled_memories)
+    await restarted_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_offline_sqlite_memory_avoids_new_failure_and_recalls_verified_fix(test_session_factory):
+    """Without cloud credentials, SQLite alone carries outcomes into a separate conversation."""
+    settings = Settings(
+        groq_api_key="",
+        hindsight_api_url="https://api.hindsight.ai",
+        hindsight_api_key="",
+    )
+    ms = HindsightMemoryService(settings=settings)
+    conv_svc = ConversationService(memory_service=ms, llm_service=LLMService(settings=settings))
+    resolution_svc = ResolutionService(memory_service=ms)
+
+    async with test_session_factory() as db:
+        await seed_demo_data(db, memory_service=ms, sync_to_hindsight=False)
+        first = await conv_svc.handle_support_message(
+            db,
+            __import__("app.schemas", fromlist=["SupportMessageRequest"]).SupportMessageRequest(
+                customer_id="CUST-1001",
+                message="My files stopped syncing again. I rebuilt the local sync index.",
+            ),
+        )
+        assert first is not None
+        assert first.hindsight_status == "degraded"
+
+        step_category = first.analysis.issue_category
+        await resolution_svc.record_attempt(
+            db,
+            __import__("app.schemas", fromlist=["TroubleshootingAttemptCreate"]).TroubleshootingAttemptCreate(
+                customer_id="CUST-1001",
+                issue_category=step_category,
+                problem_summary="Recurring file sync stall",
+                solution_step="Rebuilt the local sync index",
+                outcome="failed",
+            ),
+        )
+        await resolution_svc.record_attempt(
+            db,
+            __import__("app.schemas", fromlist=["TroubleshootingAttemptCreate"]).TroubleshootingAttemptCreate(
+                customer_id="CUST-1001",
+                issue_category=step_category,
+                problem_summary="Recurring file sync stall",
+                solution_step="Reset account synchronization token",
+                outcome="success",
+            ),
+        )
+
+        second = await conv_svc.handle_support_message(
+            db,
+            __import__("app.schemas", fromlist=["SupportMessageRequest"]).SupportMessageRequest(
+                customer_id="CUST-1001",
+                message="The sync problem returned. What should I try?",
+            ),
+        )
+        assert second is not None
+        assert second.conversation_id != first.conversation_id
+        assert second.hindsight_status == "degraded"
+        assert "Rebuilt the local sync index" in second.analysis.avoided_failed_steps
+        assert "Reset account synchronization token" in second.analysis.candidate_successful_solutions
+        assert "Rebuilt the local sync index" in second.ai_message.content
+        assert "Reset account synchronization token" in second.ai_message.content
+        assert any(m.source == "local_audit" for m in second.recalled_memories)
+        assert any(m.source == "local_audit" for m in second.ai_message.recalled_memories)
+
+        # Sensitive details are redacted before local SQLite persistence, including conversation titles.
+        secret_attempt = await resolution_svc.record_attempt(
+            db,
+            __import__("app.schemas", fromlist=["TroubleshootingAttemptCreate"]).TroubleshootingAttemptCreate(
+                customer_id="CUST-1001",
+                issue_category=step_category,
+                problem_summary="password=DemoPass123 recurring sync issue",
+                solution_step="Used api_key=custom_private_value_123",
+                notes="Bearer token-value-secret-123",
+                outcome="failed",
+            ),
+        )
+        assert "DemoPass123" not in secret_attempt.problem_summary
+        assert "custom_private_value_123" not in secret_attempt.solution_step
+        assert "token-value-secret-123" not in (secret_attempt.notes or "")
+
+        title_response = await conv_svc.handle_support_message(
+            db,
+            __import__("app.schemas", fromlist=["SupportMessageRequest"]).SupportMessageRequest(
+                customer_id="CUST-1006",
+                message="password=TitleSecret987 duplicate conflict files",
+            ),
+        )
+        assert title_response is not None
+        from app.database import Conversation
+        title_row = (await db.execute(select(Conversation).where(Conversation.id == title_response.conversation_id))).scalar_one()
+        assert "TitleSecret987" not in title_row.title
+
+
+@pytest.mark.asyncio
 async def test_api_endpoints_and_degraded_mode(test_session_factory, monkeypatch):
     fake_hs = FakeHindsightClient()
     fake_groq = FakeGroqClient()
     test_settings = Settings(
         groq_api_key="",  # exercise offline fallback template
-        hindsight_api_url="https://api.hindsight.vectorize.io",
+        hindsight_api_url="https://api.hindsight.ai",
         hindsight_api_key="",  # unconfigured -> transparent degraded mode
     )
 
@@ -459,7 +788,7 @@ async def test_health_status_error_classifications(test_session_factory, monkeyp
 
             # 2. Authentication failures for both Hindsight and Groq
             auth_hs = SimpleNamespace(aget_version=AsyncMock(side_effect=hs_exceptions.UnauthorizedException(status=401, reason="Invalid API key")))
-            req = httpx.Request("GET", "https://api.groq.com/openai/v1/models/llama-3.3-70b-versatile")
+            req = httpx.Request("GET", "https://api.groq.com/openai/v1/models/openai/gpt-oss-120b")
             resp_401 = httpx.Response(401, request=req)
             auth_groq = SimpleNamespace(
                 models=SimpleNamespace(retrieve=AsyncMock(side_effect=groq.AuthenticationError("Invalid key", response=resp_401, body=None)))
@@ -495,6 +824,30 @@ async def test_health_status_error_classifications(test_session_factory, monkeyp
             assert res_svc.json()["groq_status"] == "service_error"
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_groq_health_uses_account_model_list_for_slash_model_ids():
+    from app.services.llm_service import LLMService
+
+    settings = Settings(groq_api_key="gsk_test_dummy", groq_model="openai/gpt-oss-120b")
+    available = SimpleNamespace(
+        models=SimpleNamespace(
+            list=AsyncMock(return_value=SimpleNamespace(data=[SimpleNamespace(id="openai/gpt-oss-120b")])),
+        )
+    )
+    status, detail = await LLMService(settings=settings, client=available).check_health()
+    assert status == "connected"
+    assert "model is listed" in detail
+
+    unavailable = SimpleNamespace(
+        models=SimpleNamespace(
+            list=AsyncMock(return_value=SimpleNamespace(data=[SimpleNamespace(id="openai/gpt-oss-20b")])),
+        )
+    )
+    status, detail = await LLMService(settings=settings, client=unavailable).check_health()
+    assert status == "service_error"
+    assert "not listed" in detail
 
 
 @pytest.mark.asyncio

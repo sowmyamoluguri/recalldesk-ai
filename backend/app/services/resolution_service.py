@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import TroubleshootingAttempt
 from ..schemas import TroubleshootingAttemptCreate, TroubleshootingAttemptOut, TroubleshootingAttemptUpdate
+from ..utils.security import redact_sensitive_data
 from .hindsight_service import HindsightMemoryService
 
 
@@ -37,16 +38,19 @@ class ResolutionService:
     async def record_attempt(
         self, db: AsyncSession, payload: TroubleshootingAttemptCreate
     ) -> TroubleshootingAttemptOut:
+        safe_summary, _ = redact_sensitive_data(payload.problem_summary)
+        safe_step, _ = redact_sensitive_data(payload.solution_step)
+        safe_notes, _ = redact_sensitive_data(payload.notes or "")
         verified_at = datetime.now(timezone.utc) if payload.outcome in ("success", "failed") else None
         attempt = TroubleshootingAttempt(
             id=f"ATT-{uuid.uuid4().hex[:6].upper()}",
             customer_id=payload.customer_id,
             ticket_id=payload.ticket_id,
             issue_category=payload.issue_category,
-            problem_summary=payload.problem_summary,
-            solution_step=payload.solution_step,
+            problem_summary=safe_summary,
+            solution_step=safe_step,
             outcome=payload.outcome,
-            notes=payload.notes,
+            notes=safe_notes or None,
             retained_in_hindsight=False,
             verified_at=verified_at,
         )
@@ -58,22 +62,22 @@ class ResolutionService:
         # and NEVER claim unverified suggestions worked.
         if payload.outcome == "failed":
             fact = (
-                f"FAILED TROUBLESHOOTING for {payload.issue_category} ({payload.problem_summary}): "
-                f"Tried '{payload.solution_step}' and it FAILED to resolve the issue. "
-                f"Notes: {payload.notes or 'None'}. Do NOT blindly recommend this step again."
+                f"FAILED TROUBLESHOOTING for {payload.issue_category} ({safe_summary}): "
+                f"Tried '{safe_step}' and it FAILED to resolve the issue. "
+                f"Notes: {safe_notes or 'None'}. Do NOT blindly recommend this step again."
             )
             tags = ["troubleshooting", "failed_solution", payload.issue_category.lower().replace(" ", "_")]
         elif payload.outcome == "success":
             fact = (
-                f"CONFIRMED RESOLUTION for {payload.issue_category} ({payload.problem_summary}): "
-                f"'{payload.solution_step}' SUCCESSFULLY resolved the issue. "
-                f"Notes: {payload.notes or 'Confirmed working by customer/support'}."
+                f"CONFIRMED RESOLUTION for {payload.issue_category} ({safe_summary}): "
+                f"'{safe_step}' SUCCESSFULLY resolved the issue. "
+                f"Notes: {safe_notes or 'Confirmed working by customer/support'}."
             )
             tags = ["troubleshooting", "successful_resolution", payload.issue_category.lower().replace(" ", "_")]
         else:
             fact = (
-                f"SUGGESTED (UNVERIFIED) step for {payload.issue_category} ({payload.problem_summary}): "
-                f"'{payload.solution_step}' was suggested but outcome is NOT yet confirmed."
+                f"SUGGESTED (UNVERIFIED) step for {payload.issue_category} ({safe_summary}): "
+                f"'{safe_step}' was suggested but outcome is NOT yet confirmed."
             )
             tags = ["troubleshooting", "suggested_unverified"]
 
@@ -102,7 +106,7 @@ class ResolutionService:
 
         attempt.outcome = payload.outcome
         if payload.notes is not None:
-            attempt.notes = payload.notes
+            attempt.notes, _ = redact_sensitive_data(payload.notes)
         if payload.outcome in ("success", "failed"):
             attempt.verified_at = datetime.now(timezone.utc)
         else:

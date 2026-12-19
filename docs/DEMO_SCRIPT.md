@@ -4,28 +4,16 @@
 
 ---
 
-## 1. 60-Second Hackathon Demo Script
+## 1. 60-Second Memory Demo (guided flow; allow 90 seconds if entering outcomes live)
 
-1. **[0:00–0:10] Problem & Dashboard (`Dashboard`)**
-   - *"Support bots suffer from session amnesia—forcing customers to repeat their setup and failed restarts every single ticket. RecallDesk AI gives every customer an isolated Hindsight memory bank."*
-   - Show live KPIs: 10 customers, 21 tickets, recurring issues, verified fixes vs failed attempts blocked.
+Use synthetic customer Liam (`CUST-1006`), who has no troubleshooting attempts in the seeded database. The UI records outcomes in SQLite; say whether Hindsight is connected based on Settings.
 
-2. **[0:10–0:22] Customer History (`Customers` -> Sarah Mitchell `CUST-1001`)**
-   - Show Sarah Mitchell (`CloudSync Pro`, Enterprise, `At Risk`).
-   - Point out her troubleshooting log: *Restarted CloudSync application* (**failed**), *Reinstalled CloudSync Pro desktop client* (**failed**), *Cleared local cache directory* (**failed**), while **Reset account synchronization token** (**success**).
+1. **First interaction:** Start a new conversation for Liam and ask: *?We?re seeing duplicate conflict files under /Footage/2026. What should I check??* Show the actual support reply and its provenance.
+2. **Record failure:** In Track Troubleshooting Step Outcome, record *?Checked whether one affected file was queued in the sync client?* as **Failed**.
+3. **Cross-conversation recall:** Start a new conversation for Liam and repeat the prompt. Show that the failed step appears in the local troubleshooting memory and is excluded from repeated recommendations.
+4. **Verify and recall a solution:** After confirming the synthetic scenario?s fix, record *?Enabled advisory file-locking on shared media folders?* as **Worked**. Start one more conversation and show it listed as a verified candidate. A saved outcome demonstrates persistence; only call it customer verified after actually confirming it.
 
-3. **[0:22–0:38] Memory vs No-Memory Proof (`Demo Center`)**
-   - Click **Sync Demo Dataset to Hindsight** (if Hindsight Cloud is connected).
-   - Click **Run Comparison Now** for Sarah's prompt: *"My files stopped syncing again. What should I do?"*
-   - Compare **A. Stateless AI** (repeats restart/clear cache/reinstall) vs **B. RecallDesk AI (Hindsight Memory Enabled)** (skips the 3 failed steps, surfaces **Reset account synchronization token**, respects her concise preference).
-
-4. **[0:38–0:52] Live Support & Outcome Learning (`AI Support`)**
-   - Send a follow-up message as Sarah.
-   - Show the **Memory-Powered Customer Brief** separating **Failed Steps to AVOID Repeating**, **Verified Working Solutions**, and **Unverified Recommendations**.
-   - Show clickable **Suggested Actions** in chat and the step selector where verified working fixes are protected from accidental failure marking.
-
-5. **[0:52–1:00] Memory Inspector & Privacy (`Memory Explorer`)**
-   - Run **Recall** / **Reflect** on `recalldesk_cust_CUST-1001`, show the chronological timeline, and retain a note containing a test card number (`4532 1234 5678 9010`) to prove automatic pre-retention secret redaction.
+The database is seeded sample data. The flow changes only Liam?s new conversations and outcome rows. Run **Sync Demo Dataset to Hindsight** only when Hindsight is connected.
 
 ---
 

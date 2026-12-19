@@ -11,6 +11,7 @@ import aiohttp
 from hindsight_client import Hindsight
 from hindsight_client_api import exceptions as hs_exceptions
 from sqlalchemy import desc, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import Settings, get_settings
@@ -128,8 +129,23 @@ class HindsightMemoryService:
             error_detail=error_detail,
             latency_ms=latency_ms,
         )
-        db.add(log_row)
-        await db.flush()
+        bind = db.bind
+        if bind is None:
+            raise RuntimeError("Memory event logging requires a bound database session.")
+        try:
+            async with AsyncSession(bind=bind, expire_on_commit=False) as log_session:
+                log_session.add(log_row)
+                await log_session.commit()
+        except OperationalError as exc:
+            message = str(exc.orig).lower()
+            if "locked" not in message and "busy" not in message:
+                raise
+            logger.warning(
+                "Skipping Hindsight memory event log after SQLite lock "
+                "(customer=%s, operation=%s)",
+                customer_id,
+                operation,
+            )
 
     async def check_health(self) -> tuple[str, str]:
         """Check live connectivity to Hindsight Cloud or local Hindsight server."""

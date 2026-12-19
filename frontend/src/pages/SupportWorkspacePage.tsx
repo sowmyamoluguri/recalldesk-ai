@@ -270,22 +270,20 @@ export function SupportWorkspacePage({
         outcome === "success"
           ? "Confirmed resolved by agent in AI Support Workspace"
           : "Marked as failed by agent in AI Support Workspace";
-      if (existingOpt?.attemptId) {
-        await api.updateResolution(existingOpt.attemptId, { outcome, notes });
-      } else {
-        await api.recordResolution({
-          customer_id: selectedCustomer.id,
-          ticket_id: activeConversation?.ticket_id || undefined,
-          issue_category:
-            existingOpt?.issueCategory ||
-            lastResult?.analysis.issue_category ||
-            "Technical Troubleshooting",
-          problem_summary: activeConversation?.title || "Active support conversation",
-          solution_step: stepToRecord,
-          outcome,
-          notes,
-        });
-      }
+      const recordedAttempt = existingOpt?.attemptId
+        ? await api.updateResolution(existingOpt.attemptId, { outcome, notes })
+        : await api.recordResolution({
+            customer_id: selectedCustomer.id,
+            ticket_id: activeConversation?.ticket_id || undefined,
+            issue_category:
+              existingOpt?.issueCategory ||
+              lastResult?.analysis.issue_category ||
+              "Technical Troubleshooting",
+            problem_summary: activeConversation?.title || "Active support conversation",
+            solution_step: stepToRecord,
+            outcome,
+            notes,
+          });
       const [updatedBrief, updatedResolutions] = await Promise.all([
         api.getCustomerBrief(selectedCustomer.id),
         api.listResolutions(selectedCustomer.id),
@@ -298,7 +296,11 @@ export function SupportWorkspacePage({
       }
       setOutcomeBanner(
         outcome === "success"
-          ? `Recorded '${stepToRecord}' as CONFIRMED WORKED and retained in Hindsight memory.`
+          ? `Recorded '${stepToRecord}' as CONFIRMED WORKED in SQLite${
+              recordedAttempt.retained_in_hindsight
+                ? " and retained in Hindsight."
+                : "; Hindsight is unavailable, but this fix is saved locally and will be used in future conversations."
+            }`
           : `Recorded '${stepToRecord}' as FAILED so RecallDesk will avoid repeating it.`
       );
     } catch (e) {
@@ -620,12 +622,12 @@ export function SupportWorkspacePage({
                       <div className="mt-2.5 rounded-lg border border-indigo-500/30 bg-indigo-950/40 p-2 text-[11px] text-indigo-200">
                         <div className="mb-1 flex items-center gap-1 font-semibold text-indigo-300">
                           <Database className="h-3 w-3" />
-                          Recalled from Hindsight ({m.recalled_memories.length})
+                          Memory used ({m.recalled_memories.length})
                         </div>
                         <ul className="space-y-1 text-indigo-200/90">
                           {m.recalled_memories.slice(0, 3).map((mem, idx) => (
                             <li key={idx} className="line-clamp-2">
-                              • [{mem.memory_type}] {mem.text}
+                              • [{mem.source === "hindsight" ? "Hindsight" : "SQLite troubleshooting log"} ? {mem.memory_type}] {mem.text}
                             </li>
                           ))}
                         </ul>

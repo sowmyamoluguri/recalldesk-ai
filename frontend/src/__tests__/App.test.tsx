@@ -171,11 +171,11 @@ describe("RecallDesk Sidebar Navigation", () => {
           status: "healthy",
           database: "connected",
           hindsight_status: "connected",
-          hindsight_url: "https://api.hindsight.vectorize.io",
+          hindsight_url: "https://api.hindsight.ai",
           hindsight_mode: "cloud",
           hindsight_detail: "Hindsight reachable",
           groq_status: "connected",
-          groq_model: "llama-3.3-70b-versatile",
+          groq_model: "openai/gpt-oss-120b",
           app_env: "development",
         }}
         mobileOpen={false}
@@ -333,7 +333,9 @@ describe("DemoCenterPage", () => {
       },
     });
 
-    render(<DemoCenterPage onSelectCustomer={vi.fn()} onNavigate={vi.fn()} />);
+    const selectCustomer = vi.fn();
+    const navigate = vi.fn();
+    render(<DemoCenterPage onSelectCustomer={selectCustomer} onNavigate={navigate} />);
 
     const customerSelect = await screen.findByLabelText("Comparison customer");
     await waitFor(() =>
@@ -355,14 +357,13 @@ describe("DemoCenterPage", () => {
     });
     expect(await screen.findByText("Memory-grounded reply")).toBeInTheDocument();
 
-    // Guided "Run Comparison Now" button must immediately use Sarah CUST-1001 & her preset prompt (no stale closure)
-    fireEvent.click(screen.getByRole("button", { name: /Run Comparison Now/i }));
-    await waitFor(() => {
-      expect(compareSpy).toHaveBeenLastCalledWith({
-        customer_id: "CUST-1001",
-        message: "My files stopped syncing again. What should I do?",
-      });
-    });
+    // The guided 60-second scenario walks the operator through real support/outcome actions.
+    fireEvent.click(screen.getByRole("button", { name: /Open First Interaction/i }));
+    expect(selectCustomer).toHaveBeenCalledWith("CUST-1006");
+    expect(navigate).toHaveBeenCalledWith("support");
+    expect(screen.getByText(/Record the Failed Step/i)).toBeInTheDocument();
+    expect(screen.getByText(/Recall in a New Conversation/i)).toBeInTheDocument();
+    expect(screen.getByText(/Verify the Recalled Fix/i)).toBeInTheDocument();
 
     // API failure handling
     compareSpy.mockRejectedValueOnce(new Error("Comparison service unavailable"));

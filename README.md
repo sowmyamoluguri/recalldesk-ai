@@ -1,6 +1,6 @@
 # RecallDesk AI — Customer Support That Never Forgets
 
-> **Persistent memory-driven customer support operations platform** powered by **Vectorize Hindsight** (`hindsight-client`), **Groq** (`AsyncGroq`), **Band AI** (`band-sdk`), **FastAPI**, **SQLite**, and **React + TypeScript**.
+> **Persistent memory-driven customer support operations platform** powered by **Vectorize Hindsight** (`hindsight-client`), **Groq** (`AsyncGroq`), **Band AI REST escalation** (`band-client-rest`), **FastAPI**, **SQLite**, and **React + TypeScript**.
 
 ---
 
@@ -31,7 +31,7 @@ Conventional customer support chatbots suffer from **session amnesia**:
 - **Outcome Separation (Worked vs. Failed vs. Unverified)**: Explicitly distinguishes `CONFIRMED RESOLUTION`, `FAILED TROUBLESHOOTING`, and `SUGGESTED (UNVERIFIED)` steps.
 - **Stateless vs. Memory-Enabled Side-by-Side Proof (`Demo Center`)**: Runs the exact same customer prompt with zero memory vs. RecallDesk + Hindsight to demonstrate measurable personalization and dead-end avoidance.
 - **Memory-Powered Customer Brief**: Pre-interaction dossier combining open complaints, recurring warnings, failed steps to avoid, verified fixes, unverified suggestions, and Hindsight `areflect` synthesis.
-- **Band AI Tier-2 Escalation (`band-sdk`)**: Dispatches sanitized escalation briefs and actionable tasks directly into Band AI collaboration rooms (`POST /api/escalations/band`).
+- **Band AI REST Escalation**: Dispatches sanitized escalation briefs and tasks to a configured Band room; it does not run a persistent Band WebSocket agent (`POST /api/escalations/band`).
 
 ---
 
@@ -43,8 +43,8 @@ Conventional customer support chatbots suffer from **session amnesia**:
 | **Backend** | Python 3.11+ (tested on 3.14), FastAPI, Pydantic v2, Uvicorn |
 | **Database** | SQLite + SQLAlchemy 2 Async (`aiosqlite`) |
 | **Long-Term Memory** | Vectorize Hindsight (`hindsight-client` SDK: `acreate_bank`, `aretain`, `arecall`, `areflect`, `alist_memories`, `adelete_bank`) |
-| **LLM Inference** | Groq (`groq` `AsyncGroq`, default `llama-3.3-70b-versatile`) with deterministic fallback templates |
-| **Multi-Agent Escalation** | Band AI (`band-sdk` / `band-client-rest` `AsyncRestClient`) |
+| **LLM Inference** | Groq (`groq` `AsyncGroq`, default `openai/gpt-oss-120b`) with deterministic fallback templates |
+| **Tier-2 REST Escalation** | Band AI (`band-client-rest` `AsyncRestClient`; no persistent agent worker) |
 | **Testing** | `pytest` + `pytest-asyncio` + `httpx` (Backend), `vitest` + Testing Library (Frontend) |
 
 ---
@@ -80,7 +80,7 @@ Detailed diagrams and component flows are documented in [docs/ARCHITECTURE.md](d
 
 ## 8. Groq LLM Workflow
 
-1. `LLMService.check_health()` probes `client.models.retrieve(settings.groq_model)` so `/api/health` reports real connectivity (`connected`, `unconfigured`, `authentication_failure`, `connection_failure`, or `service_error`).
+1. `LLMService.check_health()` lists models with `client.models.list()` and verifies the configured model ID is available to this API key so `/api/health` reports real connectivity (`connected`, `unconfigured`, `authentication_failure`, `connection_failure`, or `service_error`).
 2. `LLMService.generate_support_response()` wraps `<customer_profile>`, `<hindsight_memories>`, `<hindsight_reflection>`, `<recent_conversation>`, and `<customer_message>` in untrusted-data XML boundaries (`wrap_untrusted_context()`).
 3. If `GROQ_API_KEY` is unconfigured or a Groq API call fails, `LLMService` returns a deterministic template marked explicitly as `llm_mode: "fallback_template"`.
 
@@ -178,17 +178,18 @@ Frontend URL: `http://localhost:5173`
 Copy `.env.example` to `.env` in `recalldesk-ai/` (never commit `.env`):
 
 ```env
-GROQ_API_KEY=your_groq_api_key_here
-GROQ_MODEL=llama-3.3-70b-versatile
+APP_NAME=RecallDesk AI
+GROQ_API_KEY=
+GROQ_MODEL=openai/gpt-oss-120b
+GROQ_TIMEOUT_SECONDS=12
 
-HINDSIGHT_API_URL=https://api.hindsight.vectorize.io
-HINDSIGHT_API_KEY=your_hindsight_api_key_here
+HINDSIGHT_API_URL=https://api.hindsight.ai
+HINDSIGHT_API_KEY=
 HINDSIGHT_MEMORY_BANK_PREFIX=recalldesk_cust_
-HINDSIGHT_TIMEOUT_SECONDS=15
+HINDSIGHT_TIMEOUT_SECONDS=10
 
-BAND_API_URL=https://api.band.ai
-BAND_API_KEY=your_band_api_key_here
-BAND_AGENT_ID=
+BAND_API_URL=https://app.band.ai
+BAND_API_KEY=
 BAND_ESCALATION_CHAT_ID=
 BAND_TIMEOUT_SECONDS=15
 
@@ -242,7 +243,7 @@ Full 60-second and 3-minute walkthrough scripts are in [docs/DEMO_SCRIPT.md](doc
 
 - **Innovation (30%)**: Eliminates support amnesia via outcome-aware troubleshooting avoidance, side-by-side stateless vs. memory comparison, and Band AI Tier-2 escalation rooms.
 - **Hindsight Memory Integration (25%)**: Uses all core `hindsight-client` primitives (`acreate_bank`, `aretain` with `document_id` upserts, `arecall`, `areflect`, `alist_memories`, `adelete_bank`) with strict per-customer bank isolation.
-- **Technical Implementation (20%)**: Modular FastAPI async services, real health classification, secret redaction, prompt-injection boundaries, official `groq` and `band-sdk` clients, and automated backend + frontend test suites.
+- **Technical Implementation (20%)**: Modular FastAPI async services, real health classification, secret redaction, prompt-injection boundaries, official `groq`, Hindsight, and Band REST clients, and automated backend + frontend test suites.
 - **User Experience (15%)**: 8-page dark-theme operations console with interactive suggested actions, step-specific outcome verification, confirmation dialogs, and transparent degraded/live status badges.
 - **Real-World Impact (10%)**: Directly reduces repeat handle time, prevents futile Tier-1 troubleshooting loops, and enforces privacy controls before long-term memory persistence.
 

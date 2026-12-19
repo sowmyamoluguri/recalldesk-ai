@@ -8,10 +8,10 @@
 - [x] Groq LLM integration (`AsyncGroq`) with XML prompt-injection boundaries & deterministic offline fallback
 - [x] Official Band AI SDK (`band-sdk` / `band_rest.AsyncRestClient`) Tier-2 escalation service & `POST /api/escalations/band`
 - [x] Real health checks classifying `connected`, `unconfigured`, `authentication_failure`, `connection_failure`, and `service_error`
-- [x] Secret redaction before Hindsight retention, query logging, ticket persistence, and Band AI escalation
-- [x] Step-specific troubleshooting outcome tracking with protection against falsely marking working fixes as failed
+- [x] Secret redaction before Hindsight retention, query logging, ticket/outcome persistence, conversation titles, and Band AI escalation
+- [x] Step-specific SQLite/Hindsight outcome memory with cross-conversation failed-step avoidance, verified-fix recall, source provenance, and protection against falsely marking working fixes as failed
 - [x] Memory Explorer bank reset confirmation dialog & Demo Center stale-closure fix
-- [x] Automated backend tests (`pytest`: 9 passing with mocked external clients)
+- [x] Automated backend tests (`pytest`: 13 passing, including offline persistence across backend restart and customer isolation)
 - [x] Automated frontend tests (`vitest`: 4 passing) & production TypeScript/Vite build (`npm run build`: passing)
 
 ## GitHub & Documentation
@@ -24,9 +24,11 @@
 - [x] `docs/HACKATHON_DELIVERABLES.md`
 
 ## Manual Actions Before Submission (User Action Required)
-- [ ] Add live `GROQ_API_KEY`, `HINDSIGHT_API_KEY` (or local Hindsight URL), and optional `BAND_API_KEY` to `.env`
+- [x] Groq credentials configured; authenticated model listing and live `openai/gpt-oss-120b` inference verified
+- [ ] Verify real Hindsight retain/recall after confirming health; add optional `BAND_API_KEY` to enable Band escalations
 - [ ] Restart backend & frontend servers and confirm `GET http://127.0.0.1:8000/api/health` shows `connected` for live services
-- [ ] Click **Sync Demo Dataset to Hindsight** in **Demo Center** and verify live 60-second demo end-to-end
+- [ ] In **Demo Center**, record a failed step, open a new conversation, verify it is avoided, and confirm the candidate fix only after it works
+- [ ] Click **Sync Demo Dataset to Hindsight** only when the health check reports Hindsight `connected`
 - [ ] Create GitHub repository, add `origin` remote, and push commits
 - [ ] Record and upload the demo video
 - [ ] Publish required team member article / social post / video links

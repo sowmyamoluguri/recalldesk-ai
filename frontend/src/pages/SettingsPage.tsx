@@ -90,7 +90,7 @@ export function SettingsPage({
               {health?.band_status || "unconfigured"}
             </Badge>
           </div>
-          <p className="text-xs text-slate-400">Tier-2 Escalation Mesh (band-sdk)</p>
+          <p className="text-xs text-slate-400">Band REST escalation (event and task delivery)</p>
           <p className="text-xs text-slate-300">
             {health?.band_detail ||
               "BAND_API_KEY not configured — awaiting Band AI credentials; escalations persist locally."}
@@ -154,14 +154,20 @@ export function SettingsPage({
       <div className="rounded-xl border border-slate-800/80 bg-[#0e1525] p-5 text-xs space-y-2">
         <h3 className="font-semibold text-slate-100">Backend Environment Configuration (.env)</h3>
         <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3.5 font-mono text-[11px] text-slate-300">
-{`GROQ_API_KEY=gsk_...
-GROQ_MODEL=llama-3.3-70b-versatile
-HINDSIGHT_API_URL=https://api.hindsight.vectorize.io   # or http://localhost:8888 for local Hindsight
-HINDSIGHT_API_KEY=hs_...                               # required for Hindsight Cloud
+{`APP_NAME=RecallDesk AI
+GROQ_API_KEY=
+GROQ_MODEL=openai/gpt-oss-120b
+GROQ_TIMEOUT_SECONDS=12
+HINDSIGHT_API_URL=https://api.hindsight.ai   # or http://localhost:8888 for local Hindsight
+HINDSIGHT_API_KEY=                                  # required for Hindsight Cloud
 HINDSIGHT_MEMORY_BANK_PREFIX=recalldesk_cust_
-BAND_API_URL=https://api.band.ai
+HINDSIGHT_TIMEOUT_SECONDS=10
+BAND_API_URL=https://app.band.ai
 BAND_API_KEY=                                          # optional: enables Tier-2 Band AI room escalations
-BAND_ESCALATION_CHAT_ID=                               # optional: target Band room ID`}
+BAND_ESCALATION_CHAT_ID=                               # optional: target Band room ID
+BAND_TIMEOUT_SECONDS=15
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+# Leave DATABASE_URL unset to use backend/recalldesk.db`}
         </pre>
       </div>
     </div>

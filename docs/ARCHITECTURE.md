@@ -2,7 +2,7 @@
 
 ## 1. End-to-End Architecture
 
-RecallDesk AI pairs a **React + TypeScript + Vite** operations console with a **FastAPI** backend that orchestrates **SQLite** structured state, **Vectorize Hindsight** long-term per-customer memory banks, **Groq** LLM inference, and **Band AI (`band-sdk`)** Tier-2 escalation rooms.
+RecallDesk AI pairs a **React + TypeScript + Vite** operations console with a **FastAPI** backend that orchestrates **SQLite** structured state, **Vectorize Hindsight** long-term per-customer memory banks, **Groq** LLM inference, and **Band AI REST** Tier-2 escalation.
 
 ```mermaid
 flowchart LR
@@ -34,7 +34,7 @@ flowchart LR
     RS -->|aretain document_id upsert| HS
     CS -->|acreate_bank & aretain| HS
 
-    CONV -->|AsyncGroq / Fallback| GROQ["Groq LLM (llama-3.3-70b-versatile)"]
+    CONV -->|AsyncGroq / Fallback| GROQ["Groq LLM (openai/gpt-oss-120b)"]
     BS -->|AsyncRestClient| BAND["Band AI Tier-2 Room"]
     API --> DB["SQLite (SQLAlchemy Async)"]
 ```

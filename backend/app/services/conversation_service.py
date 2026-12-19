@@ -63,6 +63,40 @@ _FAILED_MARKERS = (
     "unsuccessful",
     "avoid repeating",
 )
+_MISSING_MODULE_RE = re.compile(
+    r"ModuleNotFoundError\s*:\s*No module named\s+['\"]([A-Za-z_][\w.]*)['\"]",
+    re.IGNORECASE,
+)
+_RELEVANCE_STOP_WORDS = {
+    "the", "and", "for", "with", "from", "that", "this", "when", "what", "where",
+    "issue", "error", "problem", "failed", "failure", "customer", "application", "app",
+}
+
+
+def _attempt_relevance(
+    text: str, issue_category: str, attempt: TroubleshootingAttempt
+) -> float:
+    """Score whether a prior outcome applies to this error; unrelated same-user history is not enough."""
+    summary = f"{attempt.problem_summary} {attempt.solution_step}".lower()
+    module_match = _MISSING_MODULE_RE.search(text)
+    if module_match:
+        module = module_match.group(1).split(".", 1)[0].lower()
+        if module not in summary:
+            return 0.0
+        return 3.0 if attempt.issue_category == issue_category else 2.0
+
+    if attempt.issue_category != issue_category:
+        return 0.0
+    tokens = {
+        word for word in re.findall(r"[a-z0-9_.+-]+", text.lower())
+        if len(word) > 2 and word not in _RELEVANCE_STOP_WORDS
+    }
+    summary_tokens = {
+        word for word in re.findall(r"[a-z0-9_.+-]+", attempt.problem_summary.lower())
+        if len(word) > 2 and word not in _RELEVANCE_STOP_WORDS
+    }
+    overlap = len(tokens & summary_tokens) / max(len(tokens), 1)
+    return 1.0 + overlap if overlap > 0 else 0.0
 
 
 def _extract_outcome_steps_from_memories(
@@ -259,26 +293,26 @@ class ConversationService:
         db_successful_steps: list[str] = []
         db_unverified_steps: list[str] = []
 
-        for outcome, att in latest_outcome_by_step.values():
+        relevant_latest = [
+            (outcome, attempt, _attempt_relevance(text, final_cls.issue_category, attempt))
+            for outcome, attempt in latest_outcome_by_step.values()
+        ]
+        relevant_latest = [entry for entry in relevant_latest if entry[2] > 0]
+        # Order by issue/error similarity first, then latest verification time.
+        relevant_latest.sort(
+            key=lambda entry: (
+                entry[2],
+                _as_utc(entry[1].verified_at or entry[1].created_at),
+            ),
+            reverse=True,
+        )
+        for outcome, att, _score in relevant_latest:
             if outcome == "failed":
-                if att.issue_category == final_cls.issue_category or len(attempts) <= 5:
-                    db_failed_steps.append(att.solution_step)
+                db_failed_steps.append(att.solution_step)
             elif outcome == "success":
-                if (
-                    att.issue_category == final_cls.issue_category
-                    or final_cls.issue_category.split()[0].lower() in att.problem_summary.lower()
-                ):
-                    db_successful_steps.append(att.solution_step)
+                db_successful_steps.append(att.solution_step)
             elif outcome == "suggested":
-                if att.issue_category == final_cls.issue_category or len(attempts) <= 5:
-                    db_unverified_steps.append(att.solution_step)
-
-        if not db_successful_steps:
-            db_successful_steps = [
-                att.solution_step
-                for outcome, att in latest_outcome_by_step.values()
-                if outcome == "success"
-            ]
+                db_unverified_steps.append(att.solution_step)
 
         hs_failed, hs_succeeded, hs_unverified = _extract_outcome_steps_from_memories(recalled_memories)
 
@@ -346,6 +380,8 @@ class ConversationService:
         if not customer:
             return None
 
+        sanitized_user_msg, redacted_fields = redact_sensitive_data(payload.message)
+
         conv: Optional[Conversation] = None
         if payload.conversation_id:
             conv_res = await db.execute(
@@ -363,17 +399,14 @@ class ConversationService:
                 id=f"CONV-{uuid.uuid4().hex[:6].upper()}",
                 customer_id=customer.id,
                 ticket_id=payload.ticket_id,
-                title=payload.message[:72] + ("..." if len(payload.message) > 72 else ""),
+                title=sanitized_user_msg[:72] + ("..." if len(sanitized_user_msg) > 72 else ""),
                 channel=payload.channel,
                 status="Active",
             )
             db.add(conv)
-            await db.flush()
             recent_turns: list[tuple[str, str]] = []
         else:
             recent_turns = [(m.sender, m.content) for m in conv.messages]
-
-        sanitized_user_msg, redacted_fields = redact_sensitive_data(payload.message)
 
         # STEP 2: Retrieve relevant memories from Hindsight (recall + reflect)
         recall_resp = await self.memory_service.recall_memories(
@@ -397,6 +430,7 @@ class ConversationService:
         )
 
         hindsight_degraded = recall_resp.degraded
+        hindsight_operations_degraded = recall_resp.degraded or reflect_resp.degraded
         degraded_reason = recall_resp.degraded_reason or reflect_resp.degraded_reason
         hindsight_reflection = reflect_resp.reflection_text if not reflect_resp.degraded else None
 
@@ -404,6 +438,37 @@ class ConversationService:
         analysis = await self._analyze_problem(
             db, customer, sanitized_user_msg, recall_resp.results
         )
+        attempt_rows = (await db.execute(
+            select(TroubleshootingAttempt)
+            .where(TroubleshootingAttempt.customer_id == customer.id)
+            .order_by(desc(TroubleshootingAttempt.created_at))
+        )).scalars().all()
+        latest_local_outcomes = self._latest_attempt_outcomes(attempt_rows)
+        relevant_local_outcomes = [
+            attempt
+            for _outcome, attempt in latest_local_outcomes.values()
+            if _attempt_relevance(sanitized_user_msg, analysis.issue_category, attempt) > 0
+        ]
+        relevant_local_outcomes.sort(
+            key=lambda attempt: _as_utc(attempt.verified_at or attempt.created_at),
+            reverse=True,
+        )
+        relevant_local_outcomes = relevant_local_outcomes[:12]
+        local_outcome_memories = [
+            RecalledMemoryItem(
+                text=(
+                    f"{a.outcome.upper()} troubleshooting outcome for {a.issue_category}: "
+                    f"'{a.solution_step}' — {a.problem_summary}. {a.notes or ''}"
+                ).strip(),
+                memory_type="troubleshooting_outcome",
+                tags=["troubleshooting", a.outcome, a.issue_category.lower().replace(" ", "_")],
+                context="troubleshooting_outcome",
+                occurred_at=(a.verified_at or a.created_at).isoformat(),
+                source="local_audit",
+            )
+            for a in relevant_local_outcomes
+        ]
+        recalled_memories = recall_resp.results + local_outcome_memories
 
         # STEP 4: Generate personalized response
         tech_env = _safe_json_loads(customer.tech_environment_json, {})
@@ -417,7 +482,7 @@ class ConversationService:
             tech_environment=tech_env,
             customer_message=sanitized_user_msg,
             analysis=analysis,
-            recalled_memories=recall_resp.results,
+            recalled_memories=recalled_memories,
             hindsight_reflection=hindsight_reflection,
             hindsight_degraded=hindsight_degraded,
             recent_turns=recent_turns,
@@ -473,9 +538,9 @@ class ConversationService:
             sentiment_score=analysis.sentiment_score,
             issue_category=analysis.issue_category,
             severity=analysis.severity,
-            recalled_memories_json=json.dumps([m.model_dump() for m in recall_resp.results]),
+            recalled_memories_json=json.dumps([m.model_dump() for m in recalled_memories]),
             hindsight_retained=retain_resp.retained,
-            hindsight_degraded=hindsight_degraded or retain_resp.degraded,
+            hindsight_degraded=hindsight_operations_degraded or retain_resp.degraded,
             suggested_actions_json=json.dumps(suggested_actions),
         )
         db.add(ai_msg)
@@ -504,9 +569,9 @@ class ConversationService:
             customer_message=message_to_schema(cust_msg),
             ai_message=message_to_schema(ai_msg),
             analysis=analysis,
-            recalled_memories=recall_resp.results,
+            recalled_memories=recalled_memories,
             hindsight_reflection=hindsight_reflection,
-            hindsight_status="degraded" if (hindsight_degraded or retain_resp.degraded) else "connected",
+            hindsight_status="degraded" if (hindsight_operations_degraded or retain_resp.degraded) else "connected",
             degraded_reason=degraded_reason or retain_resp.degraded_reason,
             retained_facts=[retain_resp.sanitized_content] if retain_resp.retained else [],
             redacted_fields=all_redacted,
@@ -753,7 +818,7 @@ class ConversationService:
             memory_enabled_response=memory_text,
             recalled_memories=recall_resp.results,
             hindsight_reflection=reflect_resp.reflection_text if not reflect_resp.degraded else None,
-            hindsight_degraded=recall_resp.degraded,
+            hindsight_degraded=recall_resp.degraded or reflect_resp.degraded,
             degraded_reason=recall_resp.degraded_reason or reflect_resp.degraded_reason,
             llm_mode="groq" if (memory_mode == "groq" or stateless_mode == "groq") else "fallback_template",
             highlights=ComparisonHighlights(

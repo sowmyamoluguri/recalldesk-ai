@@ -1,4 +1,4 @@
-"""Official Band AI (band-sdk / band_rest) Tier-2 escalation & room integration."""
+"""Band AI REST Tier-2 escalation via the official band-client-rest SDK."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _classify_band_error(exc: Exception) -> tuple[str, str]:
 
 
 class BandService:
-    """Modular Tier-2 multi-agent room escalation backed by official band-client-rest."""
+    """Tier-2 REST room escalation backed by the official band-client-rest client."""
 
     def __init__(
         self,

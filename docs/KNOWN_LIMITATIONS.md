@@ -11,11 +11,12 @@
 4. **Regex-Based Secret Redaction**
    - `redact_sensitive_data()` catches credit cards, API keys (`sk-`, `gsk_`, `hs_`, `hsk_`, `ghp_`, `xox*`), Bearer tokens, JWTs, PEM private keys, SSNs, and `password`/`api_key`/`token` assignments, but cannot guarantee detection of arbitrary unlabeled secrets or 13–19 digit numeric tracking IDs.
 5. **Band AI Integration Scope**
-   - `BandService` implements official REST room creation, attention event posting, and chat task creation (`band-client-rest`). A persistent WebSocket listener (`Agent.create` / `band-sdk` streaming runtime) for bidirectional replies from Tier-2 engineers back into RecallDesk tickets is not yet running as a background daemon.
+   - `BandService` implements the Band REST escalation bridge: identity check, room creation, attention event, and task (`band-client-rest`) at `https://app.band.ai`. It does not run a persistent `band-sdk` WebSocket agent, and creating a room does not establish that a Tier-2 colleague is present or receives the escalation. Configure an existing shared `BAND_ESCALATION_CHAT_ID` when routing to a staffed room.
 6. **AI Insights Source Scope**
    - `AnalyticsService.generate_insights()` computes operational insights strictly from persisted SQLite tables (`Customer`, `Ticket`, `TroubleshootingAttempt`) rather than aggregating live Hindsight `areflect` calls across all banks on every page load.
 7. **Single-Tenant Demo Auth**
    - Built as a hackathon operations console without multi-user RBAC or SSO login in front of the agent dashboard.
+   - Docker published ports are loopback-bound; do not expose the app to untrusted networks.
 
 ## Planned Improvements
 

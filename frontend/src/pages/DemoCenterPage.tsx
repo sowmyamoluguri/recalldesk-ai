@@ -104,7 +104,7 @@ export function DemoCenterPage({
             Hackathon Demo Center — Memory vs No Memory
           </h1>
           <p className="mt-0.5 text-sm text-slate-400">
-            Side-by-side proof that RecallDesk + Hindsight eliminates repeated troubleshooting and personalizes support.
+            Compare stateless replies with RecallDesk memory. Settings shows whether memory uses Hindsight or SQLite fallback; guided records are synthetic sample data.
           </p>
         </div>
         <button
@@ -133,74 +133,71 @@ export function DemoCenterPage({
       <div className="rounded-xl border border-slate-800/80 bg-[#0e1525] p-5">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-100">Guided 60-Second Judge Walkthrough</h2>
-          <Badge variant="violet">Recommended Scenario: Sarah Mitchell</Badge>
+          <Badge variant="violet">Recommended Scenario: Liam Chen (sample data)</Badge>
         </div>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-4 text-xs">
           <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-            <div className="font-semibold text-indigo-300">1. Historical Failure & Fix</div>
+            <div className="font-semibold text-indigo-300">1. First Demo Interaction</div>
             <p className="mt-1 text-slate-400">
-              Sarah Mitchell (CloudSync Pro) tried restarting, reinstalling, and clearing cache—all failed. Resetting the sync token worked.
+              Start a new conversation for Liam Chen (CUST-1006). Ask: &quot;We are seeing duplicate conflict files under /Footage/2026. What should I check?&quot;
             </p>
             <button
               type="button"
               onClick={() => {
-                onSelectCustomer("CUST-1001");
-                onNavigate("customers");
-              }}
-              className="mt-2 inline-flex items-center gap-1 text-indigo-400 hover:underline"
-            >
-              Inspect Sarah&apos;s Profile <ArrowRight className="h-3 w-3" />
-            </button>
-          </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-            <div className="font-semibold text-indigo-300">2. New Support Message</div>
-            <p className="mt-1 text-slate-400">
-              Sarah returns and asks: &ldquo;My files stopped syncing again. What should I do?&rdquo;
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                onSelectCustomer("CUST-1001");
+                onSelectCustomer("CUST-1006");
                 onNavigate("support");
               }}
               className="mt-2 inline-flex items-center gap-1 text-indigo-400 hover:underline"
             >
-              Open Live Chat <ArrowRight className="h-3 w-3" />
+              Open First Interaction <ArrowRight className="h-3 w-3" />
             </button>
           </div>
           <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-            <div className="font-semibold text-indigo-300">3. Inspect Hindsight Bank</div>
+            <div className="font-semibold text-indigo-300">2. Record the Failed Step</div>
             <p className="mt-1 text-slate-400">
-              View Sarah&apos;s isolated memory bank, recall relevance scores, and chronological memory timeline.
+              Record &quot;Checked whether one affected file was queued in the sync client&quot; as Failed. SQLite saves it even when Hindsight is unconfigured.
             </p>
             <button
               type="button"
               onClick={() => {
-                onSelectCustomer("CUST-1001");
-                onNavigate("memory");
+                onSelectCustomer("CUST-1006");
+                onNavigate("support");
               }}
               className="mt-2 inline-flex items-center gap-1 text-indigo-400 hover:underline"
             >
-              Open Memory Explorer <ArrowRight className="h-3 w-3" />
+              Open Outcome Tracker <ArrowRight className="h-3 w-3" />
             </button>
           </div>
           <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-            <div className="font-semibold text-indigo-300">4. Side-by-Side Proof</div>
+            <div className="font-semibold text-indigo-300">3. Recall in a New Conversation</div>
             <p className="mt-1 text-slate-400">
-              Run the exact same prompt below in Stateless Mode vs RecallDesk Hindsight Mode.
+              Open a new conversation for Liam and repeat the prompt. RecallDesk reads the failure from SQLite and avoids recommending it again.
             </p>
             <button
               type="button"
               onClick={() => {
-                const preset = DEMO_PRESETS[0];
-                setCustomerId(preset.customerId);
-                setQuery(preset.prompt);
-                setComparison(null);
-                void runComparison(preset.customerId, preset.prompt);
+                onSelectCustomer("CUST-1006");
+                onNavigate("support");
+              }}
+              className="mt-2 inline-flex items-center gap-1 text-indigo-400 hover:underline"
+            >
+              Start New Conversation <ArrowRight className="h-3 w-3" />
+            </button>
+          </div>
+          <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
+            <div className="font-semibold text-indigo-300">4. Verify the Recalled Fix</div>
+            <p className="mt-1 text-slate-400">
+              After confirming the synthetic fix, record &quot;Enabled advisory file-locking on shared media folders&quot; as Worked. A further conversation should surface it as a verified candidate.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                onSelectCustomer("CUST-1006");
+                onNavigate("support");
               }}
               className="mt-2 inline-flex items-center gap-1 text-emerald-400 hover:underline"
             >
-              Run Comparison Now <ArrowRight className="h-3 w-3" />
+              Verify Fix in Support <ArrowRight className="h-3 w-3" />
             </button>
           </div>
         </div>
@@ -271,7 +268,7 @@ export function DemoCenterPage({
       {comparing && (
         <div className="flex items-center gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 text-xs text-indigo-200">
           <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
-          Running side-by-side Stateless AI vs RecallDesk + Hindsight comparison...
+          Running side-by-side stateless and memory-enabled comparison...
         </div>
       )}
       {comparison && (
@@ -280,8 +277,7 @@ export function DemoCenterPage({
             <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
               <span>
-                <strong>Hindsight Degraded:</strong> {comparison.degraded_reason} Memory-enabled response
-                fell back to verified local ticket & troubleshooting records without inventing Hindsight recall.
+                <strong>Hindsight operation degraded:</strong> {comparison.degraded_reason} Any successful Hindsight recall remains shown below; SQLite troubleshooting outcomes are also used.
               </span>
             </div>
           )}
@@ -303,19 +299,19 @@ export function DemoCenterPage({
               </div>
             </div>
 
-            {/* B. RecallDesk + Hindsight */}
+            {/* B. RecallDesk Memory Mode */}
             <div className="rounded-xl border border-emerald-500/35 bg-[#0e1525] p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 text-sm font-semibold text-emerald-300">
                   <Brain className="h-4 w-4" />
-                  B. RecallDesk AI (Hindsight Memory Enabled)
+                  B. RecallDesk AI ({comparison.hindsight_degraded ? (comparison.highlights.hindsight_memories_used > 0 ? "Mixed Memory (degraded)" : "SQLite Memory Fallback") : "Hindsight Recall Available"})
                 </span>
-                <Badge variant="success">
+                <Badge variant={comparison.hindsight_degraded ? "warning" : "success"}>
                   {comparison.highlights.hindsight_memories_used} Hindsight Memories · {comparison.llm_mode}
                 </Badge>
               </div>
               <p className="text-xs text-slate-400">
-                Recalls failed steps to skip, surfaces candidate verified fixes, and adapts to customer preferences.
+                {"SQLite troubleshooting outcomes are always consulted; any Hindsight recall is counted and shown separately."}
               </p>
               <div className="whitespace-pre-wrap rounded-lg border border-emerald-500/20 bg-slate-900/70 p-4 text-xs leading-relaxed text-slate-100">
                 {comparison.memory_enabled_response}
